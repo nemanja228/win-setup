@@ -7,6 +7,7 @@
         { "PackageIdentifier": "Cockos.REAPER" },
         { "PackageIdentifier": "TuxGuitar.TuxGuitar" },
         { "PackageIdentifier": "NVIDIA.GeForceNow" },
+        { "PackageIdentifier": "Valve.Steam" },
         { "PackageIdentifier": "qBittorrent.qBittorrent" }
       ],
       "SourceDetails": {
