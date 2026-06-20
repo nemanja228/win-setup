@@ -8,6 +8,7 @@
         { "PackageIdentifier": "TuxGuitar.TuxGuitar" },
         { "PackageIdentifier": "NVIDIA.GeForceNow" },
         { "PackageIdentifier": "Valve.Steam" },
+        { "PackageIdentifier": "EpicGames.EpicGamesLauncher" },
         { "PackageIdentifier": "qBittorrent.qBittorrent" }
       ],
       "SourceDetails": {
