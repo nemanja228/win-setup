@@ -9,6 +9,9 @@
 #   --worktrees  : also remove *detached* worktrees whose HEAD is merged into target.
 #                  They hold no branch, so the branch scan never sees them — they
 #                  accumulate forever (PR-review worktrees are the usual source).
+#   --unproven, -u : with --worktrees, also remove detached worktrees whose merge
+#                  state could not be established at all. Never touches ones known
+#                  to belong to an open PR — unknown is not the same as unmerged.
 #   --orphans    : also delete orphaned worktree *directories* — dirs sitting under a
 #                  worktree root that git has no record of at all. `worktree prune`
 #                  cannot reach these; only a directory delete clears them.
@@ -16,12 +19,19 @@
 # A branch checked out in a worktree cannot be deleted with `git branch -D`; the
 # worktree has to go first. This script pairs the two, and refuses to touch the
 # worktree it is being run from.
+#
+# Detached worktrees need more than git can answer. A review worktree sits at the sha
+# that existed when the review ran, and commits pushed afterwards move the PR head past
+# it — so its content never matches what landed, however the merge was done. Git is
+# asked first; when it cannot prove anything and the remote is on GitHub, `gh` is asked
+# whether the sha belongs to a merged PR.
 
 target=""
 do_delete=0
 do_force=0
 do_worktrees=0
 do_orphans=0
+do_unproven=0
 
 # Parse args in any order: a flag is a leading-dash token, anything else is the target.
 for arg in "$@"; do
@@ -31,6 +41,7 @@ for arg in "$@"; do
     --force|-f)     do_force=1 ;;
     --worktrees|-w) do_worktrees=1 ;;
     --orphans|-o)   do_orphans=1 ;;
+    --unproven|-u)  do_unproven=1 ;;
     -*) echo "unknown option: $arg" >&2; exit 2 ;;
     *)  target="$arg" ;;
   esac
@@ -126,6 +137,74 @@ is_merged_commit() {
   [ "$(git cherry "$target" "$_c" | head -c1)" = "-" ]
 }
 
+# --- Ask GitHub about a commit the content proof could not settle ------------
+# owner/repo is parsed out of the origin URL rather than matched against a hostname:
+# an SSH alias host (github-me:me/repo.git) is still GitHub, and no *github.com*
+# pattern would see it. Anything that is not GitHub simply fails the first call and
+# latches the lookup off, which is the same outcome as not having gh at all.
+gh_ok=-1      # -1 untried, 1 usable, 0 unavailable (latched after one failure)
+gh_slug=""
+
+gh_init() {
+  [ "$gh_ok" = -1 ] || return 0
+  gh_ok=0
+  command -v gh >/dev/null 2>&1 || return 0
+  _url=$(git remote get-url origin 2>/dev/null) || return 0
+  _url=${_url%/}; _url=${_url%.git}
+  _repo=${_url##*/}
+  _rest=${_url%/*}
+  _owner=${_rest##*[:/]}                      # handles scp-style, alias hosts and https
+  [ -n "$_owner" ] && [ -n "$_repo" ] && [ "$_owner" != "$_url" ] || return 0
+  gh_slug="$_owner/$_repo"
+  gh_ok=1
+}
+
+# Sets gh_state (merged|open|unknown) and gh_detail. Memoised per sha — sibling
+# worktrees routinely share one.
+gh_verdict() {
+  gh_state=unknown
+  gh_detail="not provable locally"
+  gh_init
+  [ "$gh_ok" = 1 ] || { gh_detail="no GitHub lookup available"; return 0; }
+
+  _cache="$tmp/gh.$1"
+  if [ -f "$_cache" ]; then
+    gh_state=$(sed -n 1p "$_cache")
+    gh_detail=$(sed -n 2p "$_cache")
+    return 0
+  fi
+
+  _out=$(gh api "repos/$gh_slug/commits/$1/pulls" \
+           --jq '.[] | "\(.number) \(.merged_at != null)"' 2>"$tmp/gh.err")
+  if [ $? -ne 0 ]; then
+    # A 404 is an answer about this sha (never pushed), not a broken lookup — only a
+    # transport/auth failure latches gh off for the rest of the run.
+    if grep -qi 'no commit found\|not found\|404' "$tmp/gh.err"; then
+      gh_state=unknown
+      gh_detail="commit not on GitHub"
+    else
+      gh_ok=0
+      gh_detail="GitHub lookup failed"
+      return 0
+    fi
+  else
+    # A sha can sit on several PRs; one merged PR containing it is enough.
+    _merged=$(printf '%s\n' "$_out" | awk '$2 == "true" { print $1; exit }')
+    if [ -n "$_merged" ]; then
+      gh_state=merged
+      gh_detail="merged in PR #$_merged"
+    elif [ -n "$_out" ]; then
+      gh_state=open
+      gh_detail="PR #$(printf '%s\n' "$_out" | awk 'NR == 1 { print $1 }') not merged"
+    else
+      gh_state=unknown
+      gh_detail="on GitHub, but no PR references it"
+    fi
+  fi
+
+  printf '%s\n%s\n' "$gh_state" "$gh_detail" > "$_cache"
+}
+
 # --- Method 1: ancestry (standard merges, fast-forwards) ---------------------
 ancestry=$(git for-each-ref --merged "$target" refs/heads/ --format='%(refname:short)')
 
@@ -133,7 +212,9 @@ ancestry=$(git for-each-ref --merged "$target" refs/heads/ --format='%(refname:s
 patchid=""
 for b in $(git for-each-ref refs/heads/ --format='%(refname:short)'); do
   is_protected "$b" && continue
-  if is_merged_commit "$b"; then
+  # Fully qualified: a branch literally named `heads/foo` makes the short name
+  # ambiguous, and rev-parse can then resolve the wrong ref.
+  if is_merged_commit "refs/heads/$b"; then
     patchid="$patchid$b
 "
   fi
@@ -248,8 +329,10 @@ else
   done < "$tmp/merged"
 fi
 
-# --- Detached worktrees whose HEAD is already merged ------------------------
-# These hold no branch at all, so nothing above can ever see them.
+# --- Detached worktrees: merged / open / unknown ----------------------------
+# These hold no branch at all, so nothing above can ever see them. Content proof
+# settles the ones still sitting on the commit that landed; for the rest only the
+# forge knows (see the note at the top of the file).
 : > "$tmp/detached"
 while IFS="$TAB" read -r p br det lock prun ismain; do
   [ "$det" = 1 ] || continue
@@ -257,51 +340,70 @@ while IFS="$TAB" read -r p br det lock prun ismain; do
   [ "$p" = "$self" ] && continue
   sha=$(git -C "$p" rev-parse HEAD 2>/dev/null) || continue
   if is_merged_commit "$sha"; then
-    printf '%s\t%s\t%s\n' "$p" "$sha" "$lock" >> "$tmp/detached"
+    verdict=merged; detail="content already in $target"
+  else
+    gh_verdict "$sha"
+    verdict="$gh_state"; detail="$gh_detail"
   fi
+  printf '%s\t%s\t%s\t%s\t%s\n' "$verdict" "$p" "$sha" "$lock" "$detail" >> "$tmp/detached"
 done < "$tmp/worktrees"
 
-det_n=$(wc -l < "$tmp/detached" | tr -d ' ')
+det_merged=$(awk -F"$TAB" '$1 == "merged"  { n++ } END { print n+0 }' "$tmp/detached")
+det_open=$(awk   -F"$TAB" '$1 == "open"    { n++ } END { print n+0 }' "$tmp/detached")
+det_unknown=$(awk -F"$TAB" '$1 == "unknown" { n++ } END { print n+0 }' "$tmp/detached")
+det_n=$((det_merged + det_open + det_unknown))
+
 if [ "$det_n" != 0 ]; then
   echo
-  echo "Detached worktrees already merged into '$target' ($det_n) — no branch, so the scan above misses them:"
-  while IFS="$TAB" read -r p sha lock; do
-    if [ "$do_worktrees" = 1 ] && [ "$do_delete" = 1 ]; then
-      if [ "$lock" = 1 ] && [ "$do_force" != 1 ]; then
-        echo "  SKIP     $p  [locked (use --force)]"; skipped=$((skipped+1)); continue
-      fi
-      if is_dirty "$p" && [ "$do_force" != 1 ]; then
-        echo "  SKIP     $p  [uncommitted changes (use --force)]"; skipped=$((skipped+1)); continue
-      fi
-      if [ "$lock" = 1 ]; then
-        git worktree remove --force --force "$p" >/dev/null 2>&1
-      else
-        git worktree remove --force "$p" >/dev/null 2>&1
-      fi
-      if [ $? -eq 0 ]; then
-        echo "  removed  $p"; deleted=$((deleted+1))
-      else
-        echo "  FAILED   $p"; skipped=$((skipped+1))
-      fi
-    elif [ "$do_worktrees" = 1 ]; then
-      echo "  would remove  $p"
+  echo "Detached worktrees ($det_n: $det_merged merged, $det_open open, $det_unknown unknown) — no branch, so the scan above misses them:"
+  candidates=0
+  while IFS="$TAB" read -r verdict p sha lock detail; do
+    short=$(echo "$sha" | cut -c1-9)
+
+    # Merged is the only verdict that clears a worktree on its own. Unknown joins it
+    # under --unproven; open never does, which is the whole reason unknown and open
+    # are kept apart rather than lumped into "not proven merged".
+    removable=0
+    [ "$verdict" = merged ] && removable=1
+    [ "$verdict" = unknown ] && [ "$do_unproven" = 1 ] && removable=1
+
+    if [ "$removable" = 0 ]; then
+      echo "  keep     $p  ($short)  [$verdict: $detail]"
+      continue
+    fi
+    candidates=$((candidates+1))
+
+    if [ "$do_worktrees" != 1 ]; then
+      echo "  $p  ($short)  [$verdict: $detail]"
+      continue
+    fi
+    if [ "$do_delete" != 1 ]; then
+      echo "  would remove  $p  ($short)  [$verdict: $detail]"
+      continue
+    fi
+
+    if [ "$lock" = 1 ] && [ "$do_force" != 1 ]; then
+      echo "  SKIP     $p  [locked (use --force)]"; skipped=$((skipped+1)); continue
+    fi
+    if is_dirty "$p" && [ "$do_force" != 1 ]; then
+      echo "  SKIP     $p  [uncommitted changes (use --force)]"; skipped=$((skipped+1)); continue
+    fi
+    if [ "$lock" = 1 ]; then
+      git worktree remove --force --force "$p" >/dev/null 2>&1
     else
-      echo "  $p  ($(echo "$sha" | cut -c1-9))"
+      git worktree remove --force "$p" >/dev/null 2>&1
+    fi
+    if [ $? -eq 0 ]; then
+      echo "  removed  $p  [$verdict]"; deleted=$((deleted+1))
+    else
+      echo "  FAILED   $p"; skipped=$((skipped+1))
     fi
   done < "$tmp/detached"
-  [ "$do_worktrees" = 1 ] || echo "  -> pass --worktrees to clean these up"
-fi
 
-# Detached worktrees that could NOT be proven merged are left alone, but say they
-# exist — old review worktrees drift too far behind target to be provable by content,
-# and otherwise they never show up in any cleanup output.
-det_all=$(awk -F"$TAB" '$3 == 1 && $6 != 1 { n++ } END { print n+0 }' "$tmp/worktrees")
-det_other=$((det_all - det_n))
-if [ "$det_other" -gt 0 ]; then
-  echo
-  echo "$det_other other detached worktree(s) could not be proven merged into '$target' — left alone."
-  echo "  Their content diverges too far to verify by patch-id; check them by PR state, not git ancestry:"
-  echo "  git worktree list | grep detached"
+  [ "$candidates" -gt 0 ] && [ "$do_worktrees" != 1 ] && \
+    echo "  -> pass --worktrees to clean these up"
+  [ "$det_unknown" -gt 0 ] && [ "$do_unproven" != 1 ] && \
+    echo "  -> $det_unknown unknown; add --unproven to --worktrees to remove those too"
 fi
 
 # --- Orphaned worktree directories ------------------------------------------
