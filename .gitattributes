@@ -12,6 +12,11 @@
 # Same logic for AHK scripts (CRLF preferred by the runtime).
 *.ahk   text eol=crlf
 
+# The mirror image for shell scripts: `sh` treats a trailing CR as part of the
+# command and fails on every line, so these must stay LF in the working tree even
+# on Windows, where `* text=auto` would otherwise check them out as CRLF.
+*.sh    text eol=lf
+
 # Reg files: explicit CRLF, ASCII-friendly.
 *.reg   text eol=crlf
 
