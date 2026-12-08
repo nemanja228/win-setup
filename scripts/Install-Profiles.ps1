@@ -7,6 +7,10 @@
 
       git         profiles/git/.gitconfig
                     -> $HOME\.gitconfig
+                  profiles/git/git-cleanup-merged.sh
+                    -> $HOME\git-scripts\git-cleanup-merged.sh
+                  profiles/git/ignore
+                    -> $HOME\.config\git\ignore (missing rules appended, never overwritten)
 
       pwsh        profiles/powershell/Microsoft.PowerShell_profile.ps1
                     -> $PROFILE.CurrentUserAllHosts
@@ -267,7 +271,7 @@ function Should-Install { param([string]$Cat) -not $Only -or ($Only -contains $C
 # --- git ---
 
 if (Should-Install 'git') {
-    Invoke-Step -Name "git: deploy .gitconfig (preserve local additions)" -Tags @('profiles','git') -ContinueOnError -SkipOnDryRun -Action {
+    Invoke-Step -Name "git: deploy .gitconfig (preserve local additions), script, global ignore" -Tags @('profiles','git') -ContinueOnError -SkipOnDryRun -Action {
         $src = Join-Path $repoRoot 'profiles\git\.gitconfig'
         $dst = Join-Path $HOME '.gitconfig'
 
@@ -320,6 +324,41 @@ if (Should-Install 'git') {
             $restoredCount = ($lostByKey.Values | ForEach-Object { $_.Count } | Measure-Object -Sum).Sum
             $totalCount    = $beforeEntries.Count
             Write-Log -Level INFO -Message "  Preserved $restoredCount local entr$(if ($restoredCount -eq 1) { 'y' } else { 'ies' }) (of $totalCount in old config); $($afterEntries.Count) entries from the new template"
+        }
+
+        # Script behind the `git cleanup-merged` alias. The alias in the template runs it
+        # from ~/git-scripts, so that is where it goes. Skipped when the target is already
+        # identical, so a re-run leaves no backup file behind.
+        $scriptSrc = Join-Path $repoRoot 'profiles\git\git-cleanup-merged.sh'
+        $scriptDst = Join-Path $HOME 'git-scripts\git-cleanup-merged.sh'
+        if ((Test-Path -LiteralPath $scriptDst) -and
+            ((Get-FileHash -LiteralPath $scriptSrc).Hash -eq (Get-FileHash -LiteralPath $scriptDst).Hash)) {
+            Write-Log -Level DEBUG -Message "    git-cleanup-merged.sh up to date - skip copy"
+        } else {
+            Copy-OrLink -Source $scriptSrc -Target $scriptDst -Symlink:$Symlink -Force:$Force
+        }
+
+        # Global ignore file. Tools append their own rules to it (Claude Code adds its local
+        # settings file, for example), so the rules missing from it are appended and nothing
+        # already there is overwritten.
+        $ignoreSrc = Join-Path $repoRoot 'profiles\git\ignore'
+        $ignoreDst = Join-Path $HOME '.config\git\ignore'
+        if (-not (Test-Path -LiteralPath $ignoreDst)) {
+            Copy-OrLink -Source $ignoreSrc -Target $ignoreDst -Force:$Force
+        } else {
+            $existingRules = @(Get-Content -LiteralPath $ignoreDst)
+            $missingRules  = @(Get-Content -LiteralPath $ignoreSrc | Where-Object {
+                $_.Trim() -and -not $_.TrimStart().StartsWith('#') -and ($existingRules -notcontains $_)
+            })
+            if ($missingRules.Count -eq 0) {
+                Write-Log -Level DEBUG -Message "    global ignore already has every rule - skip"
+            } elseif ($PSCmdlet.ShouldProcess($ignoreDst, "Append $($missingRules.Count) ignore rule(s)")) {
+                # Add-Content starts right after the last character, so end the last line first.
+                $raw = Get-Content -LiteralPath $ignoreDst -Raw
+                if ($raw -and -not $raw.EndsWith("`n")) { Add-Content -LiteralPath $ignoreDst -Value '' }
+                Add-Content -LiteralPath $ignoreDst -Value $missingRules
+                Write-Log -Level DEBUG -Message "    appended $($missingRules.Count) rule(s) to $ignoreDst"
+            }
         }
     }
 }

@@ -1,0 +1,5 @@
+# Global ignore rules, deployed to ~/.config/git/ignore by scripts/Install-Profiles.ps1.
+# Git reads that path by default, so no core.excludesFile setting is needed.
+
+# Claude Code's per-developer settings file
+**/.claude/settings.local.json

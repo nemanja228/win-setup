@@ -18,9 +18,25 @@
 
 
 [help]
-    # Auto-correct mistyped commands and run them immediately
-    # e.g. "git stauts" runs "git status" without delay
-    autocorrect = immediate
+    # Suggest the corrected command for a mistyped one and ask before running it
+    # e.g. "git stauts" offers "git status" and waits for a yes
+    autocorrect = prompt
+
+
+[core]
+    # Check files out with CRLF line endings and commit them with LF (Windows working trees)
+    autocrlf = true
+
+    # Run the built-in file system monitor, so "git status" does not rescan the whole tree
+    fsmonitor = true
+
+    # Remember the list of untracked files between runs; speeds up status on large repos
+    untrackedCache = true
+
+
+[commit]
+    # Show the diff of what is being committed in the commit message editor
+    verbose = true
 
 
 [credential]
@@ -56,6 +72,10 @@
     # When rebasing a chain of branches, update the dependent branch refs too
     updateRefs = true
 
+    # Stop an interactive rebase when a commit line was deleted from the todo list
+    # Dropping a commit then has to be said explicitly with "drop"
+    missingCommitsCheck = error
+
 
 [merge]
     # Show the original (ancestor) text in conflict markers alongside ours/theirs
@@ -67,6 +87,9 @@
     # "Reuse Recorded Resolution"
     # Remember how you resolved a conflict and auto-apply the same fix if it occurs again
     enabled = true
+
+    # Stage a file automatically once a remembered resolution has been applied to it
+    autoupdate = true
 
 
 [branch]
@@ -107,6 +130,9 @@
     # Validate object integrity when fetching
     fsckobjects = true
 
+    # Write the commit-graph file after each fetch; speeds up log and merge-base
+    writeCommitGraph = true
+
 
 [transfer]
     # Validate object integrity on all transfers
@@ -125,3 +151,7 @@
 [alias]
     # Compact, colorized, graph log
     lg = log --graph --pretty=format:'%Cred%h%Creset -%C(yellow)%d%Creset %s %Cgreen(%cr) %C(bold blue)<%an>%Creset' --abbrev-commit
+
+    # Delete local branches that are already merged; previews unless --delete is given
+    # The script is deployed to ~/git-scripts by scripts/Install-Profiles.ps1
+    cleanup-merged = !sh ~/git-scripts/git-cleanup-merged.sh
