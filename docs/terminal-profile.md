@@ -16,6 +16,8 @@ The authoritative per-file reference lives in [`../profiles/README.md`](../profi
 | `profiles/fonts/CaskaydiaCoveNerdFontMono-*.ttf` | `%WINDIR%\Fonts\` + registered in `HKLM\…\Fonts` | Required by OMP theme and WT default font. Install needs elevation (HKLM write). Never symlinked — the Shell COM font API needs a real file. |
 | `profiles/autohotkey/WtTransparent.ahk` | Staged to `%LocalAppData%\win-setup\autohotkey\WtTransparent.ahk`; startup shortcut in `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\WtTransparent.lnk` points at the staged copy | AHK v2 — toggles window transparency. Auto-launches on logon. Re-staged on rerun when the repo file's content changes (SHA256 compare); the running AHK process for this script is stopped first so the destination is unlocked. Decouples the repo from the running process so the repo stays freely deletable/movable. |
 | `profiles/git/.gitconfig` | `~/.gitconfig` | Identity-free; `user.name`/`user.email` are preserved across redeploys (snapshot via `git config --global --get` → restore after copy). Always copied, never symlinked, to avoid leaking identity into the repo. |
+| `profiles/git/git-cleanup-merged.sh` | `~/git-scripts/git-cleanup-merged.sh` | The script behind the `git cleanup-merged` alias in `.gitconfig`. Copied only when the target differs, so a re-run leaves no backup file. |
+| `profiles/git/ignore` | `~/.config/git/ignore` | Global ignore rules. Git reads this path by default. Rules missing from the target are appended and nothing is overwritten, because tools add their own rules to this file. |
 
 ---
 

@@ -73,6 +73,8 @@ win-setup/
 ├── profiles/                      # Personal user-level configs (no personal IDs)
 │   ├── README.md
 │   ├── git/.gitconfig             # Identity-free; user.name/email set live by Setup-Git, preserved across redeploys
+│   ├── git/git-cleanup-merged.sh  # Behind the `git cleanup-merged` alias; deployed to ~/git-scripts
+│   ├── git/ignore                 # Global ignore rules; missing rules appended to ~/.config/git/ignore
 │   ├── powershell/Microsoft.PowerShell_profile.ps1
 │   ├── windows-terminal/settings.json   # JSONC, profiles.list intentionally omitted
 │   ├── oh-my-posh/winsetup.omp.json

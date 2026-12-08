@@ -19,7 +19,23 @@ Global git config (no `[user]` block — identity is set live by `scripts/Setup-
 
 Target: `$HOME\.gitconfig`
 
-Highlights: `init.defaultBranch = main`, rebase on pull, autoSetupRemote, zdiff3 conflict style, histogram diff, rerere, fsckobjects everywhere, semantic version tag sorting.
+Highlights: `init.defaultBranch = main`, rebase on pull, autoSetupRemote, zdiff3 conflict style, histogram diff, rerere, fsckobjects everywhere, semantic version tag sorting, the file system monitor and untracked cache for fast `git status`, and a `cleanup-merged` alias.
+
+### `git/git-cleanup-merged.sh`
+
+The script behind the `git cleanup-merged` alias. It deletes local branches that are already merged into the target branch, and previews unless `--delete` is given. The usage notes are at the top of the script.
+
+Target: `$HOME\git-scripts\git-cleanup-merged.sh`
+
+Copied only when the target differs from the repo file, so a re-run leaves no backup file.
+
+### `git/ignore`
+
+Global ignore rules. Git reads `~/.config/git/ignore` by default, so no `core.excludesFile` setting is needed.
+
+Target: `$HOME\.config\git\ignore`
+
+Rules missing from the target are appended and nothing already there is overwritten, because tools add their own rules to this file.
 
 ### `powershell/Microsoft.PowerShell_profile.ps1`
 

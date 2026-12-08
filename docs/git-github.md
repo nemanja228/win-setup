@@ -116,7 +116,7 @@ The repo holds `profiles/git/.gitconfig` — the actual global config. Originall
 - No network dependency once you've cloned.
 - File is identity-free (no `[user] name=…` block). Identity is set via `git config --global` and preserved across redeploys.
 
-Future Linux split: add `profiles/git/.gitconfig.windows` + `profiles/git/.gitconfig.linux`, branch by `$IsWindows`/`$IsLinux` in the deploy logic. Not built today; current `.gitconfig` covers both OSes.
+Future Linux split: add `profiles/git/.gitconfig.windows` + `profiles/git/.gitconfig.linux`, branch by `$IsWindows`/`$IsLinux` in the deploy logic. Not built today. The current `.gitconfig` is written for Windows: `core.autocrlf = true` and `core.fsmonitor = true` are the two settings to change on Linux.
 
 ## SSH key passphrase
 
